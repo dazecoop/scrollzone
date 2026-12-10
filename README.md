@@ -1,6 +1,5 @@
 <img alt="The ScrollZone window: a Magic Mouse seen from above with its right half marked as a red zone, a finger in the zone, and the label “Scroll ignored · 75% from left · 65% from back”" src="docs/social-preview.png" />
 
-[![Build](https://github.com/dazecoop/scrollzone/actions/workflows/build.yml/badge.svg)](https://github.com/dazecoop/scrollzone/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/dazecoop/scrollzone?label=release&color=D93A3F)](https://github.com/dazecoop/scrollzone/releases/latest)
 ![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-0A0A0C)
 ![Swift](https://img.shields.io/badge/swift-6-F05138)
