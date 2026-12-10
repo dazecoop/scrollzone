@@ -22,11 +22,10 @@ final class TapStats {
             guard count > 0 else { return "\(name): no events\n" }
             var s = String(format: "%@: %d events, mean %.1f µs, max %.1f µs\n", name, count,
                            Double(sum) / Double(count) / 1000, Double(max) / 1000)
-            var lo: UInt64 = 0
             for (i, n) in buckets.enumerated() where n > 0 {
+                let lo = i == 0 ? 0 : Series.bounds[i - 1]
                 let hi = i < Series.bounds.count ? "\(Series.bounds[i]) µs" : "∞"
                 s += String(format: "    %6llu µs – %@: %d (%.1f%%)\n", lo, hi, n, 100 * Double(n) / Double(count))
-                lo = i < Series.bounds.count ? Series.bounds[i] : lo
             }
             return s
         }
@@ -37,7 +36,15 @@ final class TapStats {
     /// Time spent inside the callback for a scroll.
     var scrollWork = Series()
     var clickDelay = Series()
-    let started = Date()
+    /// When the process started (not when this object was first used).
+    let started: Date = {
+        var kp = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        sysctl(&mib, 4, &kp, &size, nil, 0)
+        let tv = kp.kp_proc.p_starttime
+        return Date(timeIntervalSince1970: Double(tv.tv_sec) + Double(tv.tv_usec) / 1e6)
+    }()
 
     static func now() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
 
@@ -102,7 +109,7 @@ final class TapStats {
         _ = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n) }
         }
-        return String(format: "cpu %.2f s total, footprint %.1f MB, wakeups %d\n", cpu, Double(info.phys_footprint) / 1e6, ru.ru_nivcsw + ru.ru_nvcsw)
+        return String(format: "cpu %.2f s total, footprint %.1f MB, context switches %d\n", cpu, Double(info.phys_footprint) / 1e6, ru.ru_nivcsw + ru.ru_nvcsw)
     }
 }
 

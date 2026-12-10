@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ScrollZone — ignore Magic Mouse scrolls from part of its surface</title>
+<meta name="description" content="ScrollZone ignores Magic Mouse scrolls that start in a part of the mouse you choose. Free and open source, for macOS. Not affiliated with Apple.">
+<link rel="icon" href="icon64.png" type="image/png">
+<link rel="canonical" href="https://dazecoop.github.io/scrollzone/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ScrollZone — ignore Magic Mouse scrolls from part of its surface">
+<meta property="og:description" content="Mark part of the Magic Mouse as a dead zone; scrolls that start there are ignored. Free and open source.">
+<meta property="og:url" content="https://dazecoop.github.io/scrollzone/">
+<meta property="og:image" content="https://dazecoop.github.io/scrollzone/social-preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <a class="brand" href="./">
+    <img src="icon64.png" alt="" width="32" height="32">
+    <span>ScrollZone</span>
+  </a>
+  <nav>
+    <a href="./" aria-current="page">Overview</a>
+    <a href="https://github.com/dazecoop/scrollzone#install">Install</a>
+    <a href="https://github.com/dazecoop/scrollzone">Source</a>
+  </nav>
+</header>
+
+<main>
+<h1>Ignore Magic Mouse scrolls from part of its surface</h1>
+
+<p class="lede">The whole top of a Magic Mouse is a touch surface, so a finger
+resting on it to click can nudge the page. ScrollZone lets you mark part of the
+surface as a dead zone: scrolls that start there are ignored, and everything
+else works as before.</p>
+
+<img class="hero" src="social-preview.png" width="1280" height="640"
+     alt="The ScrollZone window: a Magic Mouse seen from above with its right half marked as a red zone, a finger in the zone, and the label “Scroll ignored · 75% from left · 65% from back”.">
+<p class="caption">A scroll that started in the zone, ignored.</p>
+
+<p>ScrollZone runs in the background with no menu bar icon. Open it to see the
+mouse with your fingers on it, and drag the red zone to where your fingers
+rest. Close the window and it keeps working.</p>
+
+<ul class="pills">
+  <li>Draw your own zone</li>
+  <li>Whole gestures</li>
+  <li>Live finger view</li>
+  <li>Battery level</li>
+  <li>Start at login</li>
+  <li>No network access</li>
+  <li>MIT licensed</li>
+</ul>
+
+<h2>How it decides</h2>
+<p>When a scroll begins, ScrollZone looks at where your fingers are on the
+mouse. If every one of them is inside the zone, the whole gesture is dropped,
+including the momentum after you lift your finger. A scroll that starts outside
+the zone is never cut off halfway, even if your finger slides into it. Trackpads,
+wheel mice and clicks are left alone.</p>
+
+<h2>Light and dark</h2>
+<img class="hero" src="preview-light-dark.png" width="1280" height="640" loading="lazy"
+     alt="The ScrollZone window in light and dark appearance, side by side.">
+
+<h2>Installing</h2>
+<div class="store">
+  <a href="https://github.com/dazecoop/scrollzone/releases/latest"><img src="download-macos.png" alt="Download for macOS" width="236"></a>
+</div>
+<ol class="steps">
+  <li>Download the disk image from the
+      <a href="https://github.com/dazecoop/scrollzone/releases/latest">latest release</a>,
+      open it and drag <strong>ScrollZone</strong> onto <strong>Applications</strong>.</li>
+  <li>Open it. It isn't notarized, so macOS blocks it the first time: in System
+      Settings › Privacy &amp; Security, click <strong>Open Anyway</strong>.</li>
+  <li>Turn on ScrollZone in System Settings › Privacy &amp; Security ›
+      <strong>Accessibility</strong>. That's what lets it drop a scroll before apps see it.</li>
+</ol>
+<p>You can also build it yourself with just the Command Line Tools; see the
+<a href="https://github.com/dazecoop/scrollzone#build-it-yourself">README</a>.</p>
+<p class="caption">For a Magic Mouse on macOS 14 or later; developed and tested on macOS 27.</p>
+
+<h2>Light on resources</h2>
+<p>PERFORMANCE_SUMMARY</p>
+
+<h2>Privacy</h2>
+<p>ScrollZone makes no network requests and has no analytics. Finger positions
+stay in memory while they're needed and are never written anywhere. It reads
+them through Apple's private <code>MultitouchSupport</code> framework, so a
+macOS update could change it; if it stops reporting fingers, ScrollZone simply
+stops ignoring scrolls.</p>
+
+<h2>Source</h2>
+<p>ScrollZone is MIT licensed and the source is on
+<a href="https://github.com/dazecoop/scrollzone">GitHub</a>.</p>
+</main>
+
+<footer>
+  <a href="https://github.com/dazecoop/scrollzone">Source on GitHub</a> ·
+  MIT licensed
+  <p class="legal">ScrollZone is an independent project, not affiliated with or endorsed by
+  Apple. Magic Mouse and macOS are trademarks of Apple Inc., registered in the U.S. and other countries.</p>
+</footer>
+
+</div>
+</body>
+</html>

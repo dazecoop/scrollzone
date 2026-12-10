@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow!
     private var frameTimer: Timer?
     private var frameCount = 0
+    private var napActivity: NSObjectProtocol?
     /// Snapshot/demo: show fixed example values instead of live data.
     private var demo = false
 
@@ -38,6 +39,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         wireModel()
+        // A background app gets napped: its timers and run loop are throttled, which
+        // would add milliseconds to every scroll waiting in the event tap. Opt out
+        // (this doesn't keep the Mac awake). `--allow-nap` is for measuring the difference.
+        if !CommandLine.arguments.contains("--allow-nap") {
+            napActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+                reason: "Deciding on scroll events as they happen")
+        }
         tapStats.installSignalHandler { [weak self] in
             "window \(self?.window?.isVisible == true ? "open" : "closed"), mice \(self?.watcher.mouseCount ?? 0)\n"
         }
