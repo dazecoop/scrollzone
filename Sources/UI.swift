@@ -106,12 +106,9 @@ struct SettingsPane: View {
         Form {
             Section {
                 HStack(spacing: 12) {
-                    Image(systemName: "computermouse.fill")
-                        .font(.system(size: 22, weight: .medium))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .background(LinearGradient(colors: [.red.opacity(0.85), .pink], startPoint: .top, endPoint: .bottom),
-                                    in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .frame(width: 52, height: 52)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("ScrollZone").font(.title3.weight(.semibold))
                         Text("Ignores Magic Mouse scrolls in the red zone.")
