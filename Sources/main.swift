@@ -127,8 +127,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func showWindow() {
         refreshSlow()
-        NSApp.activate(ignoringOtherApps: true)
+        // Dock icon (and menu bar) only while the window is open.
+        NSApp.setActivationPolicy(.regular)
         window.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { NSApp.activate(ignoringOtherApps: true) }
         if frameTimer == nil {
             let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.frame() }
             RunLoop.main.add(t, forMode: .common)
@@ -139,6 +141,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         frameTimer?.invalidate()
         frameTimer = nil
+        // Back to the background: no Dock icon. Blocking keeps running.
+        NSApp.setActivationPolicy(.accessory)
     }
 
     private func frame() {
@@ -187,14 +191,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    /// A minimal main menu so ⌘W closes the window (it isn't shown: the app has no menu bar).
+    /// The menu bar while the window is open.
     private func buildMenu() {
+        func item(_ title: String, _ action: Selector?, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            i.keyEquivalentModifierMask = mods
+            return i
+        }
         let main = NSMenu()
-        let appItem = NSMenuItem()
-        main.addItem(appItem)
+
         let appMenu = NSMenu()
-        appMenu.addItem(NSMenuItem(title: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        appMenu.addItem(item("About ScrollZone", #selector(NSApplication.orderFrontStandardAboutPanel(_:))))
+        appMenu.addItem(.separator())
+        appMenu.addItem(item("Hide ScrollZone", #selector(NSApplication.hide(_:)), "h"))
+        appMenu.addItem(item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]))
+        appMenu.addItem(item("Show All", #selector(NSApplication.unhideAllApplications(_:))))
+        appMenu.addItem(.separator())
+        appMenu.addItem(item("Quit ScrollZone", #selector(NSApplication.terminate(_:)), "q"))
+        let appItem = NSMenuItem()
         appItem.submenu = appMenu
+        main.addItem(appItem)
+
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))
+        windowMenu.addItem(item("Close", #selector(NSWindow.performClose(_:)), "w"))
+        let windowItem = NSMenuItem()
+        windowItem.submenu = windowMenu
+        main.addItem(windowItem)
+        NSApp.windowsMenu = windowMenu
+
         NSApp.mainMenu = main
     }
 }
