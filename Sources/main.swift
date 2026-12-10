@@ -18,6 +18,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ note: Notification) {
         let launchedAtLogin = Self.launchedAsLoginItem()
 
+        // Dev aid: `open -n ScrollZone.app --args --ax-status out.txt` reports what macOS grants it.
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--ax-status"), i + 1 < args.count {
+            let report = "AXIsProcessTrusted=\(AXIsProcessTrusted()) tap=\(blocker.start()) listen=\(CGPreflightListenEventAccess()) post=\(CGPreflightPostEventAccess())\n"
+            try? report.write(toFile: args[i + 1], atomically: true, encoding: .utf8)
+            exit(0)
+        }
+
         watcher.restart()
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.watcher.restart()
