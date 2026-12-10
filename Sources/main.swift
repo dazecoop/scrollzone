@@ -103,15 +103,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func buildWindow() {
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 760),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 560),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.title = "ScrollZone"
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.minSize = NSSize(width: 380, height: 600)
+        window.minSize = NSSize(width: 700, height: 520)
         window.center()
-        window.setFrameAutosaveName("ScrollZoneMain")
+        window.setFrameAutosaveName("ScrollZoneMain2")
 
         surfaceView = SurfaceView()
         surfaceView.blocker = blocker
@@ -144,32 +144,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let footerText = small("ScrollZone keeps running in the background after you close this window. Open the app again to see this window.")
         let quit = button("Quit ScrollZone", #selector(quitApp))
 
-        let stack = NSStackView(views: [surfaceView, mouseLabel, hint, presets, enabledBox, statsLabel, ax, loginBox, footerText, quit])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 20, bottom: 20, right: 20)
-        stack.setCustomSpacing(16, after: statsLabel)
-        stack.setCustomSpacing(16, after: ax)
-        stack.translatesAutoresizingMaskIntoConstraints = false
+        let title = NSTextField(labelWithString: "ScrollZone")
+        title.font = .boldSystemFont(ofSize: 17)
+        let column = NSStackView(views: [title, mouseLabel, enabledBox, statsLabel, hint, presets, ax, loginBox])
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 10
+        column.setCustomSpacing(14, after: title)
+        column.setCustomSpacing(18, after: statsLabel)
+        column.setCustomSpacing(18, after: presets)
+        column.setCustomSpacing(18, after: ax)
+        let footer = NSStackView(views: [footerText, quit])
+        footer.orientation = .vertical
+        footer.alignment = .leading
+        footer.spacing = 8
+
+        // Settings at the top, footer and Quit pinned to the bottom.
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .vertical)
+        let spacerColumn = NSStackView(views: [column, spacer, footer])
+        spacerColumn.orientation = .vertical
+        spacerColumn.alignment = .leading
+        spacerColumn.distribution = .fill
+        footer.widthAnchor.constraint(equalTo: spacerColumn.widthAnchor).isActive = true
+
+        let row = NSStackView(views: [surfaceView, spacerColumn])
+        row.orientation = .horizontal
+        row.alignment = .top
+        row.spacing = 12
+        row.edgeInsets = NSEdgeInsets(top: 16, left: 12, bottom: 20, right: 24)
+        row.translatesAutoresizingMaskIntoConstraints = false
 
         let content = NSView()
-        content.addSubview(stack)
+        content.addSubview(row)
         window.contentView = content
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: content.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            surfaceView.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 20),
-            surfaceView.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -20),
-            surfaceView.heightAnchor.constraint(greaterThanOrEqualToConstant: 300),
+            row.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            row.topAnchor.constraint(equalTo: content.topAnchor),
+            row.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            surfaceView.topAnchor.constraint(equalTo: row.topAnchor),
+            surfaceView.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+            surfaceView.widthAnchor.constraint(greaterThanOrEqualToConstant: 300),
+            spacerColumn.topAnchor.constraint(equalTo: row.topAnchor, constant: 16),
+            spacerColumn.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -20),
+            spacerColumn.widthAnchor.constraint(equalToConstant: 360),
         ])
-        for v in [hint, footerText, axText, mouseLabel!, statsLabel!] {
-            v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40).isActive = true
+        for v in [hint, axText, mouseLabel!, statsLabel!] {
+            v.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
-        surfaceView.setContentHuggingPriority(.defaultLow, for: .vertical)
-        surfaceView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        footerText.widthAnchor.constraint(equalTo: footer.widthAnchor).isActive = true
+        column.widthAnchor.constraint(equalTo: spacerColumn.widthAnchor).isActive = true
+        surfaceView.setContentHuggingPriority(.defaultLow, for: .horizontal)
         refreshControls()
     }
 

@@ -21,7 +21,7 @@ final class SurfaceView: NSView {
     /// The mouse surface inside the view (front of the mouse at the top).
     private var surface: NSRect {
         // Room above for the status line and "front", below for "back (palm)".
-        let avail = NSRect(x: bounds.minX + 20, y: bounds.minY + 30, width: bounds.width - 40, height: bounds.height - 82)
+        let avail = NSRect(x: bounds.minX + 20, y: bounds.minY + 32, width: bounds.width - 40, height: bounds.height - 92)
         var h = avail.height, w = h * aspect
         if w > avail.width { w = avail.width; h = w / aspect }
         return NSRect(x: avail.midX - w / 2, y: avail.midY - h / 2, width: w, height: h)
@@ -87,6 +87,7 @@ final class SurfaceView: NSView {
         NSColor.separatorColor.setStroke()
         shape.lineWidth = 1.5
         shape.stroke()
+        drawHandles()
 
         // Clicks: rings that grow and fade.
         for c in blocker?.clicks ?? [] {
@@ -132,7 +133,7 @@ final class SurfaceView: NSView {
 
         // Labels.
         let r = surface
-        label("front", at: NSPoint(x: r.midX, y: r.maxY + 14), color: .secondaryLabelColor)
+        label("front", at: NSPoint(x: r.midX, y: r.maxY + 22), color: .secondaryLabelColor)
         label("back (palm)", at: NSPoint(x: r.midX, y: r.minY - 20), color: .secondaryLabelColor)
 
         if let s = blocker?.lastScroll, now - s.time < 0.35 {
@@ -160,22 +161,72 @@ final class SurfaceView: NSView {
     private enum Drag { case none, move(Zone, NSPoint), edges(left: Bool, right: Bool, bottom: Bool, top: Bool), draw(Double, Double) }
     private var drag = Drag.none
 
+    private let slop: CGFloat = 14
+
+    /// Which zone edges a point grabs: near an edge line, an edge handle, or a corner.
     private func hitEdges(_ p: NSPoint) -> (left: Bool, right: Bool, bottom: Bool, top: Bool) {
-        let zr = zoneRect, slop: CGFloat = 8
+        let zr = zoneRect
         let inY = p.y > zr.minY - slop && p.y < zr.maxY + slop
         let inX = p.x > zr.minX - slop && p.x < zr.maxX + slop
         return (inY && abs(p.x - zr.minX) < slop, inY && abs(p.x - zr.maxX) < slop,
                 inX && abs(p.y - zr.minY) < slop, inX && abs(p.y - zr.maxY) < slop)
     }
 
+    private var hover: (left: Bool, right: Bool, bottom: Bool, top: Bool)?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+    override func mouseMoved(with e: NSEvent) { hover = hitEdges(convert(e.locationInWindow, from: nil)) }
+    override func mouseExited(with e: NSEvent) { hover = nil }
+
+    /// Grab handles on each edge (drawn outside the mouse clip so they stay visible).
+    func drawHandles() {
+        let zr = zoneRect
+        let h = hover ?? (false, false, false, false)
+        let red = Settings.enabled ? NSColor.systemRed : NSColor.systemGray
+        func pill(_ c: NSPoint, vertical: Bool, active: Bool) {
+            let long: CGFloat = active ? 40 : 30, short: CGFloat = active ? 12 : 10
+            let r = vertical ? NSRect(x: c.x - short / 2, y: c.y - long / 2, width: short, height: long)
+                             : NSRect(x: c.x - long / 2, y: c.y - short / 2, width: long, height: short)
+            let path = NSBezierPath(roundedRect: r, xRadius: short / 2, yRadius: short / 2)
+            (active ? red : NSColor.white).setFill()
+            path.fill()
+            red.setStroke()
+            path.lineWidth = 1.5
+            path.stroke()
+        }
+        func line(_ a: NSPoint, _ b: NSPoint) {
+            let path = NSBezierPath()
+            path.move(to: a); path.line(to: b)
+            path.lineWidth = 3
+            red.setStroke()
+            path.stroke()
+        }
+        if h.left { line(NSPoint(x: zr.minX, y: zr.minY), NSPoint(x: zr.minX, y: zr.maxY)) }
+        if h.right { line(NSPoint(x: zr.maxX, y: zr.minY), NSPoint(x: zr.maxX, y: zr.maxY)) }
+        if h.bottom { line(NSPoint(x: zr.minX, y: zr.minY), NSPoint(x: zr.maxX, y: zr.minY)) }
+        if h.top { line(NSPoint(x: zr.minX, y: zr.maxY), NSPoint(x: zr.maxX, y: zr.maxY)) }
+        pill(NSPoint(x: zr.minX, y: zr.midY), vertical: true, active: h.left)
+        pill(NSPoint(x: zr.maxX, y: zr.midY), vertical: true, active: h.right)
+        pill(NSPoint(x: zr.midX, y: zr.minY), vertical: false, active: h.bottom)
+        pill(NSPoint(x: zr.midX, y: zr.maxY), vertical: false, active: h.top)
+    }
+
     override func resetCursorRects() {
-        let zr = zoneRect, s: CGFloat = 8
-        addCursorRect(NSRect(x: zr.minX - s, y: zr.minY, width: s * 2, height: zr.height), cursor: .resizeLeftRight)
-        addCursorRect(NSRect(x: zr.maxX - s, y: zr.minY, width: s * 2, height: zr.height), cursor: .resizeLeftRight)
-        addCursorRect(NSRect(x: zr.minX, y: zr.minY - s, width: zr.width, height: s * 2), cursor: .resizeUpDown)
-        addCursorRect(NSRect(x: zr.minX, y: zr.maxY - s, width: zr.width, height: s * 2), cursor: .resizeUpDown)
+        let zr = zoneRect, s = slop
+        addCursorRect(surface.insetBy(dx: -20, dy: -20), cursor: .crosshair)
         addCursorRect(zr.insetBy(dx: s, dy: s), cursor: .openHand)
-        addCursorRect(surface, cursor: .crosshair)
+        addCursorRect(NSRect(x: zr.minX - s, y: zr.minY + s, width: s * 2, height: max(zr.height - s * 2, 0)), cursor: .resizeLeftRight)
+        addCursorRect(NSRect(x: zr.maxX - s, y: zr.minY + s, width: s * 2, height: max(zr.height - s * 2, 0)), cursor: .resizeLeftRight)
+        addCursorRect(NSRect(x: zr.minX + s, y: zr.minY - s, width: max(zr.width - s * 2, 0), height: s * 2), cursor: .resizeUpDown)
+        addCursorRect(NSRect(x: zr.minX + s, y: zr.maxY - s, width: max(zr.width - s * 2, 0), height: s * 2), cursor: .resizeUpDown)
+        for (x, y) in [(zr.minX, zr.minY), (zr.maxX, zr.minY), (zr.minX, zr.maxY), (zr.maxX, zr.maxY)] {
+            addCursorRect(NSRect(x: x - s, y: y - s, width: s * 2, height: s * 2), cursor: .crosshair)
+        }
     }
 
     override func mouseDown(with e: NSEvent) {
@@ -183,10 +234,11 @@ final class SurfaceView: NSView {
         let h = hitEdges(p)
         if h.left || h.right || h.bottom || h.top {
             drag = .edges(left: h.left, right: h.right, bottom: h.bottom, top: h.top)
+            hover = h
         } else if zoneRect.contains(p) {
             drag = .move(zone, p)
             NSCursor.closedHand.set()
-        } else if surface.insetBy(dx: -20, dy: -20).contains(p) {
+        } else if surface.insetBy(dx: -24, dy: -24).contains(p) {
             let n = norm(p)
             drag = .draw(snap(n.x), snap(n.y))
         } else {
@@ -223,6 +275,7 @@ final class SurfaceView: NSView {
 
     override func mouseUp(with e: NSEvent) {
         drag = .none
+        hover = hitEdges(convert(e.locationInWindow, from: nil))
         window?.invalidateCursorRects(for: self)
     }
 
