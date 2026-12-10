@@ -54,7 +54,7 @@ struct ContentView: View {
                 .frame(width: 420)
         }
         .ignoresSafeArea()
-        .frame(minWidth: 760, minHeight: 580)
+        .frame(width: 840, height: 700)
     }
 }
 

@@ -154,18 +154,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func buildWindow() {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 840, height: 700),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                          styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "ScrollZone"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.contentView = NSHostingView(rootView: ContentView(model: model, surface: surfaceView))
-        window.contentMinSize = NSSize(width: 760, height: 580)
+        // Fixed size: no resizing, no zoom, no full screen.
+        window.collectionBehavior.insert(.fullScreenNone)
+        let hosting = NSHostingView(rootView: ContentView(model: model, surface: surfaceView))
+        hosting.sizingOptions = []
+        window.contentView = hosting
+        window.standardWindowButton(.zoomButton)?.isEnabled = false
         window.setContentSize(NSSize(width: 840, height: 700))
         window.center()
         window.setFrameAutosaveName("ScrollZoneWindow")
+        window.setContentSize(NSSize(width: 840, height: 700))  // a saved frame keeps its spot, not its size
     }
 
     /// Dev aid: `ScrollZone --snapshot out.png` renders the window with fake fingers and quits.
