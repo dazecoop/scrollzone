@@ -17,6 +17,8 @@ final class Model: ObservableObject {
     @Published var trusted = false
     @Published var status = LiveStatus.idle
     @Published var battery: MouseBattery?
+    /// Snapshots only: draw controls as in a key window.
+    var forceActive = false
 
     var onEnabledChange: (() -> Void)?
     var setZone: (Zone) -> Void = { _ in }
@@ -56,6 +58,8 @@ struct ContentView: View {
         }
         .ignoresSafeArea()
         .frame(width: 840, height: 700)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .modifier(ForceActive(on: model.forceActive))
     }
 }
 
@@ -219,5 +223,12 @@ struct BatteryBar: View {
                 .frame(width: 40, alignment: .trailing)
         }
         .animation(.easeOut, value: percent)
+    }
+}
+
+private struct ForceActive: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.environment(\.controlActiveState, .key) } else { content }
     }
 }

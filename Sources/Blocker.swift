@@ -15,17 +15,17 @@ struct Zone: Equatable {
 }
 
 enum Settings {
+    // Read once and kept in memory: the event tap asks on every scroll event.
+    // Main thread only (the tap runs on the main run loop).
     static let d = UserDefaults.standard
-    static var enabled: Bool {
-        get { d.object(forKey: "enabled") as? Bool ?? true }
-        set { d.set(newValue, forKey: "enabled") }
+    static var enabled: Bool = d.object(forKey: "enabled") as? Bool ?? true {
+        didSet { d.set(enabled, forKey: "enabled") }
     }
-    static var zone: Zone {
-        get {
-            guard let a = d.array(forKey: "zoneRect") as? [Double], a.count == 4 else { return .leftHalf }
-            return Zone(x0: a[0], x1: a[1], y0: a[2], y1: a[3])
-        }
-        set { d.set([newValue.x0, newValue.x1, newValue.y0, newValue.y1], forKey: "zoneRect") }
+    static var zone: Zone = {
+        guard let a = d.array(forKey: "zoneRect") as? [Double], a.count == 4 else { return .rightHalf }
+        return Zone(x0: a[0], x1: a[1], y0: a[2], y1: a[3])
+    }() {
+        didSet { d.set([zone.x0, zone.x1, zone.y0, zone.y1], forKey: "zoneRect") }
     }
 }
 
@@ -45,10 +45,11 @@ final class ScrollBlocker {
 
     var isRunning: Bool { tap != nil }
 
+    /// The blocking tap sees scroll events only: clicks never pass through ScrollZone
+    /// unless the window is open (see `watchClicks`).
     func start() -> Bool {
         if tap != nil { return true }
-        let types: [CGEventType] = [.scrollWheel, .leftMouseDown, .rightMouseDown]
-        let mask = types.reduce(CGEventMask(0)) { $0 | CGEventMask(1 << $1.rawValue) }
+        let mask = CGEventMask(1 << CGEventType.scrollWheel.rawValue)
         let me = Unmanaged.passUnretained(self).toOpaque()
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
                                           options: .defaultTap, eventsOfInterest: mask,
@@ -61,18 +62,52 @@ final class ScrollBlocker {
         return true
     }
 
+    private var clickTap: CFMachPort?
+    private var clickSource: CFRunLoopSource?
+
+    /// While the window is open, a listen-only tap notes clicks for the live view.
+    /// Listen-only: it can't delay or change them.
+    func watchClicks(_ on: Bool) {
+        if on, clickTap == nil {
+            let mask = CGEventMask(1 << CGEventType.leftMouseDown.rawValue) | CGEventMask(1 << CGEventType.rightMouseDown.rawValue)
+            let me = Unmanaged.passUnretained(self).toOpaque()
+            guard let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
+                                            eventsOfInterest: mask, callback: { _, type, event, ctx in
+                Unmanaged<ScrollBlocker>.fromOpaque(ctx!).takeUnretainedValue().handle(type, event)
+            }, userInfo: me) else { return }
+            clickTap = t
+            clickSource = CFMachPortCreateRunLoopSource(nil, t, 0)
+            CFRunLoopAddSource(CFRunLoopGetMain(), clickSource, .commonModes)
+            CGEvent.tapEnable(tap: t, enable: true)
+        } else if !on, let t = clickTap {
+            CGEvent.tapEnable(tap: t, enable: false)
+            if let src = clickSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), src, .commonModes) }
+            CFMachPortInvalidate(t)
+            clickTap = nil
+            clickSource = nil
+            clicks = []
+        }
+    }
+
     /// Drop a scroll starting now? Only if fingers are on the mouse and all are in the zone.
-    private func shouldBlockNow() -> Bool {
+    func shouldBlockNow() -> Bool {
         let fs = touches.fingers
         let zone = Settings.zone
         return !fs.isEmpty && fs.allSatisfy(zone.contains)
     }
 
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
+        let start = TapStats.now()
+        if let age = TapStats.age(ofEventAt: event.timestamp) {
+            if type == .scrollWheel { tapStats.scrollDelay.add(age) }
+            if type == .leftMouseDown || type == .rightMouseDown { tapStats.clickDelay.add(age) }
+        }
+        defer { if type == .scrollWheel { tapStats.scrollWork.add(TapStats.now() - start) } }
         let pass = Unmanaged.passUnretained(event)
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            if let clickTap { CGEvent.tapEnable(tap: clickTap, enable: true) }
             return pass
         case .leftMouseDown, .rightMouseDown:
             let fs = touches.fingers

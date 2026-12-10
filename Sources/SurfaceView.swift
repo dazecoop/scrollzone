@@ -3,10 +3,35 @@
 
 import AppKit
 
+/// Two layers, so a moving finger costs little: this view's layer holds everything
+/// that only changes on an edit (mouse, zone, handles, labels), rendered once into a
+/// bitmap; `FingerOverlay` on top redraws just the fingers and clicks each frame.
 final class SurfaceView: NSView {
     weak var blocker: ScrollBlocker?
     var onZoneChange: ((Zone) -> Void)?
-    var zone = Settings.zone { didSet { needsDisplay = true } }
+    var zone = Settings.zone { didSet { needsDisplay = true; overlay.needsDisplay = true } }
+    private lazy var overlay = FingerOverlay(surface: self)
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        overlay.autoresizingMask = [.width, .height]
+        overlay.frame = bounds
+        addSubview(overlay)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        layer?.contentsGravity = .resize
+        layer?.contents = cachedBackground()
+    }
+    /// Snapshots (cacheDisplay) come through here.
+    override func draw(_ dirty: NSRect) { cachedBackground().draw(in: bounds) }
+
+    /// Redraw both layers (on/off state changed).
+    func refreshAll() { needsDisplay = true; overlay.needsDisplay = true }
 
     // Magic Mouse touch area is about 51.5 × 90.6 mm.
     private let aspect = 51.52 / 90.56
@@ -46,19 +71,70 @@ final class SurfaceView: NSView {
 
     // MARK: Drawing
 
+    /// Fingers as of the last tick; what the overlay shows.
+    fileprivate var shownFingers: [Finger] = []
+    private var overlayHadClicks = false
+
+    /// Called every display frame while the window is open. Redraws the overlay only
+    /// when a finger moved or a click is animating.
     func tick() {
         let fs = touches.fingers
+        var changed = fs.count != shownFingers.count
         var next: [Int32: [(x: Double, y: Double)]] = [:]
-        for f in fs { next[f.id] = Array(((trails[f.id] ?? []) + [(f.x, f.y)]).suffix(24)) }
+        for f in fs {
+            let old = trails[f.id]
+            let t = Array(((old ?? []) + [(f.x, f.y)]).suffix(24))
+            next[f.id] = t
+            // New finger, moved, or its trail is still shrinking toward it.
+            if old?.last?.x != f.x || old?.last?.y != f.y || t.first!.x != f.x || t.first!.y != f.y { changed = true }
+        }
         trails = next
-        needsDisplay = true
+        shownFingers = fs
+        let now = CFAbsoluteTimeGetCurrent()
+        let clicksAnimating = blocker?.clicks.contains { now - $0.time < 1.25 } ?? false
+        if changed || clicksAnimating || overlayHadClicks { overlay.needsDisplay = true }
+        overlayHadClicks = clicksAnimating
     }
 
-    override func draw(_ dirty: NSRect) {
-        let now = CFAbsoluteTimeGetCurrent()
-        let fingers = touches.fingers
-        let shape = mouseShape
+    // Everything but fingers and clicks, rendered once per size, appearance, zone,
+    // hover and on/off state, then shown as the layer's contents.
+    private var bgCache: (key: String, image: NSImage)?
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshAll()
+    }
+
+    /// Drop the cached artwork (window closed).
+    func purge() {
+        bgCache = nil
+        layer?.contents = nil
+        trails = [:]
+        shownFingers = []
+    }
+
+    private func cachedBackground() -> NSImage {
+        let scale = window?.backingScaleFactor ?? 2
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let h = hover.map { "\($0.left)\($0.right)\($0.bottom)\($0.top)" } ?? "-"
+        let key = "\(bounds.size)@\(scale) \(dark) \(zone) \(h) \(Settings.enabled)"
+        if let c = bgCache, c.key == key { return c.image }
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: max(1, Int(bounds.width * scale)), pixelsHigh: max(1, Int(bounds.height * scale)),
+                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        rep.size = bounds.size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        effectiveAppearance.performAsCurrentDrawingAppearance { drawBackground() }
+        NSGraphicsContext.restoreGraphicsState()
+        let image = NSImage(size: bounds.size)
+        image.addRepresentation(rep)
+        bgCache = (key, image)
+        return image
+    }
+
+    private func drawBackground() {
+        let shape = mouseShape
         drawMouseBody(shape)
 
         NSGraphicsContext.saveGraphicsState()
@@ -84,6 +160,15 @@ final class SurfaceView: NSView {
         NSGraphicsContext.restoreGraphicsState()
 
         drawHandles()
+        let r = surface
+        label("front", at: NSPoint(x: r.midX, y: r.maxY + 20), color: .secondaryLabelColor)
+        label("back (palm)", at: NSPoint(x: r.midX, y: r.minY - 22), color: .secondaryLabelColor)
+    }
+
+    /// Fingers and clicks, drawn by the overlay whenever they change.
+    fileprivate func drawLive() {
+        let now = CFAbsoluteTimeGetCurrent()
+        let on = Settings.enabled
 
         // Clicks: rings that grow and fade.
         for c in blocker?.clicks ?? [] {
@@ -105,9 +190,8 @@ final class SurfaceView: NSView {
         }
 
         // Finger trails and dots.
-        for f in fingers {
-            let inZone = zone.contains(f)
-            let color: NSColor = inZone && on ? .systemRed : .systemGreen
+        for f in shownFingers {
+            let color: NSColor = zone.contains(f) && on ? .systemRed : .systemGreen
             if let t = trails[f.id], t.count > 1 {
                 let path = NSBezierPath()
                 path.move(to: point(t[0].x, t[0].y))
@@ -126,12 +210,6 @@ final class SurfaceView: NSView {
             dot.lineWidth = 2
             dot.stroke()
         }
-
-        // Labels.
-        let r = surface
-        label("front", at: NSPoint(x: r.midX, y: r.maxY + 20), color: .secondaryLabelColor)
-        label("back (palm)", at: NSPoint(x: r.midX, y: r.minY - 22), color: .secondaryLabelColor)
-
     }
 
     /// A Magic Mouse seen from above: a thin base rim, a curved glossy shell, soft
@@ -218,7 +296,12 @@ final class SurfaceView: NSView {
                 inX && abs(p.y - zr.minY) < slop, inX && abs(p.y - zr.maxY) < slop)
     }
 
-    private var hover: (left: Bool, right: Bool, bottom: Bool, top: Bool)?
+    private var hover: (left: Bool, right: Bool, bottom: Bool, top: Bool)? {
+        didSet {
+            let a = oldValue ?? (false, false, false, false), b = hover ?? (false, false, false, false)
+            if a != b { needsDisplay = true }
+        }
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -331,4 +414,19 @@ final class SurfaceView: NSView {
         let c = clamp(v)
         return [0, 1.0 / 3, 0.5, 2.0 / 3, 1].first { abs($0 - c) < 0.025 } ?? c
     }
+}
+
+/// Transparent layer above the surface: fingers, trails and click rings.
+final class FingerOverlay: NSView {
+    private unowned let surface: SurfaceView
+    init(surface: SurfaceView) {
+        self.surface = surface
+        super.init(frame: .zero)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var isOpaque: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }  // clicks go to the surface
+    override func draw(_ dirty: NSRect) { surface.drawLive() }
 }

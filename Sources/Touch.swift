@@ -2,6 +2,7 @@
 // loaded at runtime).
 
 import Foundation
+import IOKit
 
 private typealias MTContactCallback = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, Int32, Double, Int32) -> Int32
 private typealias MTCreateListFn = @convention(c) () -> Unmanaged<CFArray>?
@@ -57,19 +58,26 @@ final class TouchState {
 
 let touches = TouchState()
 
-private let contactCallback: MTContactCallback = { _, data, count, _, _ in
+/// Turns one frame of raw touch records into fingers on the surface.
+func parseTouchFrame(_ data: UnsafeMutableRawPointer?, _ count: Int) -> [Finger] {
     var out: [Finger] = []
-    if let data, count > 0 {
-        for i in 0..<Int(count) {
-            let t = data + i * touchStride
-            let state = t.load(fromByteOffset: offState, as: Int32.self)
-            guard state == 3 || state == 4 else { continue }
-            out.append(Finger(id: t.load(fromByteOffset: offPath, as: Int32.self),
-                              x: Double(t.load(fromByteOffset: offNormX, as: Float.self)),
-                              y: Double(t.load(fromByteOffset: offNormY, as: Float.self))))
-        }
+    guard let data, count > 0 else { return out }
+    for i in 0..<count {
+        let t = data + i * touchStride
+        let state = t.load(fromByteOffset: offState, as: Int32.self)
+        guard state == 3 || state == 4 else { continue }
+        out.append(Finger(id: t.load(fromByteOffset: offPath, as: Int32.self),
+                          x: Double(t.load(fromByteOffset: offNormX, as: Float.self)),
+                          y: Double(t.load(fromByteOffset: offNormY, as: Float.self))))
     }
-    touches.update(out)
+    return out
+}
+
+/// Size of one raw touch record, for benchmarks that fake a frame.
+let rawTouchStride = touchStride
+
+private let contactCallback: MTContactCallback = { _, data, count, _, _ in
+    touches.update(parseTouchFrame(data, Int(count)))
     return 0
 }
 
@@ -77,6 +85,42 @@ final class MouseWatcher {
     private var devices: [UnsafeMutableRawPointer] = []
     private var list: CFArray?
     var mouseCount: Int { devices.count }
+
+    // MARK: Connect / disconnect, from IOKit (no polling)
+
+    private var notifyPort: IONotificationPortRef?
+    private var pending: DispatchWorkItem?
+
+    /// Restarts whenever a multitouch device appears or goes away (a Bluetooth mouse
+    /// waking, reconnecting or switching off). Old device handles go stale then.
+    func watchConnections() {
+        guard notifyPort == nil, let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
+        notifyPort = port
+        CFRunLoopAddSource(CFRunLoopGetMain(), IONotificationPortGetRunLoopSource(port).takeUnretainedValue(), .defaultMode)
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        let callback: IOServiceMatchingCallback = { ctx, iterator in
+            MouseWatcher.drain(iterator)
+            Unmanaged<MouseWatcher>.fromOpaque(ctx!).takeUnretainedValue().scheduleRestart()
+        }
+        for type in [kIOFirstMatchNotification, kIOTerminatedNotification] {
+            var it: io_iterator_t = 0
+            if IOServiceAddMatchingNotification(port, type, IOServiceMatching("AppleMultitouchDevice"), callback, me, &it) == KERN_SUCCESS {
+                MouseWatcher.drain(it)  // arms the notification; devices present now are handled by restart()
+            }
+        }
+    }
+
+    private static func drain(_ it: io_iterator_t) {
+        while case let o = IOIteratorNext(it), o != 0 { IOObjectRelease(o) }
+    }
+
+    /// Devices come and go in bursts: wait for it to settle.
+    private func scheduleRestart() {
+        pending?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.restart() }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+    }
 
     func restart() {
         for d in devices { MT.unregister?(d, contactCallback); MT.stop?(d) }
