@@ -85,7 +85,12 @@ wheel mice and clicks are left alone.</p>
 <p class="caption">For a Magic Mouse on macOS 14 or later; developed and tested on macOS 27.</p>
 
 <h2>Light on resources</h2>
-<p>PERFORMANCE_SUMMARY</p>
+<p>In the background ScrollZone uses about 11 MB of memory and no CPU while
+you're not scrolling: there are no timers, it only wakes for scroll events and
+mouse connects. Deciding on a scroll takes about 3 µs, and clicks never pass
+through it. With the window open, the live view redraws only the fingers, at
+about 0.3% CPU while they rest. The measurements are in the
+<a href="https://github.com/dazecoop/scrollzone#performance">README</a>.</p>
 
 <h2>Privacy</h2>
 <p>ScrollZone makes no network requests and has no analytics. Finger positions

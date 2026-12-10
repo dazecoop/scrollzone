@@ -119,10 +119,38 @@ read only while the window is open.
 
 ## Performance
 
-Measured on an M-series MacBook running macOS 27, with `--bench` and the stats
-described under [Development](#development).
+ScrollZone spends nearly all its time in the background, so that's what it's
+tuned for. Measured on a MacBook Pro (Apple M5 Pro, macOS 27.2) during normal
+use, with the stats and flags described under [Development](#development);
+“before” is the first working version.
 
-PERFORMANCE_TABLE
+**In the background** (window closed):
+
+| | Before | Now |
+|---|---|---|
+| Memory | 41 MB | 11 MB |
+| CPU while you're not scrolling | timer wake-ups every minute | none: it only wakes for scroll events and mouse connects |
+| Work per scroll event | 4.3 µs | 3 µs (the zone check itself: 750 ns → 26 ns) |
+| Clicks | every click passed through ScrollZone's tap | clicks never pass through it |
+
+Each scroll event still makes one trip through ScrollZone's event tap. That hop
+usually takes 0.1–0.25 ms, sometimes 2–5 ms; a tap that does nothing at all
+showed the same pattern, so it's the cost of any event tap rather than
+ScrollZone's work. Keeping ScrollZone out of App Nap was also tried and made no
+difference, so it's left to macOS.
+
+**With the window open** (live view, `--live` demo window):
+
+| | Before | Now |
+|---|---|---|
+| Drawing one frame of the live view | 15 ms | 0.3 ms |
+| CPU, finger resting | 16% | 0.3% |
+| CPU, finger moving | 19% | 5% |
+| Memory | 155–177 MB | 53 MB |
+
+The mouse artwork, zone and handles are rendered once into a bitmap; only the
+fingers are drawn each frame, and only when they move. The window and its
+views are released when it closes.
 
 ## Privacy
 
@@ -165,6 +193,7 @@ The app binary takes a few flags for development:
 | `--bench` | Time the hot paths (touch parsing, the scroll decision, drawing) and quit |
 | `--snapshot out.png` | Render the window to a PNG and quit; add `--demo` for example data, `--dark` for dark appearance |
 | `--snapshot - --demo --live` | Keep a demo window open offscreen, without taking focus (used by `capture.sh`) |
+| `--measure-latency` | Add a listen-only tap after ScrollZone's to time the delay it adds to each scroll (shown in the stats below) |
 | `--ax-status out.txt` | Write what macOS grants the app (run it with `open -n ScrollZone.app --args …`) |
 
 While it runs, `kill -USR1 $(pgrep -x ScrollZone)` writes its CPU time, memory

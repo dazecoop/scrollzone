@@ -14,7 +14,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow!
     private var frameTimer: Timer?
     private var frameCount = 0
-    private var napActivity: NSObjectProtocol?
     /// Snapshot/demo: show fixed example values instead of live data.
     private var demo = false
 
@@ -29,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             exit(0)
         }
 
-        let snapshotting = CommandLine.arguments.contains("--snapshot")
+        let snapshotting = CommandLine.arguments.contains("--snapshot") || CommandLine.arguments.contains("--bench")
         if !snapshotting {
             watcher.restart()
             watcher.watchConnections()
@@ -39,14 +38,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         wireModel()
-        // A background app gets napped: its timers and run loop are throttled, which
-        // would add milliseconds to every scroll waiting in the event tap. Opt out
-        // (this doesn't keep the Mac awake). `--allow-nap` is for measuring the difference.
-        if !CommandLine.arguments.contains("--allow-nap") {
-            napActivity = ProcessInfo.processInfo.beginActivity(
-                options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
-                reason: "Deciding on scroll events as they happen")
-        }
         tapStats.installSignalHandler { [weak self] in
             "window \(self?.window?.isVisible == true ? "open" : "closed"), mice \(self?.watcher.mouseCount ?? 0)\n"
         }
@@ -59,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if CommandLine.arguments.contains("--bench") { return Bench.run(surface: surfaceView, blocker: blocker) }
 
+        if CommandLine.arguments.contains("--measure-latency") { LatencyProbe.shared.start() }
         if !blocker.start() {
             let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(opts)

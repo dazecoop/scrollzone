@@ -62,6 +62,9 @@ final class ScrollBlocker {
         return true
     }
 
+    /// `--noop-tap`: pass everything straight through (to compare latency with a tap doing nothing).
+    static let noop = CommandLine.arguments.contains("--noop-tap")
+
     private var clickTap: CFMachPort?
     private var clickSource: CFRunLoopSource?
 
@@ -98,12 +101,14 @@ final class ScrollBlocker {
 
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
         let start = TapStats.now()
+        if type == .scrollWheel { LatencyProbe.shared.noteHead(event, at: start) }
         if let age = TapStats.age(ofEventAt: event.timestamp) {
             if type == .scrollWheel { tapStats.scrollDelay.add(age) }
             if type == .leftMouseDown || type == .rightMouseDown { tapStats.clickDelay.add(age) }
         }
         defer { if type == .scrollWheel { tapStats.scrollWork.add(TapStats.now() - start) } }
         let pass = Unmanaged.passUnretained(event)
+        if ScrollBlocker.noop { return pass }
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }

@@ -2,6 +2,7 @@
 // `kill -USR1 <pid>` writes a summary to ~/Library/Logs/ScrollZone-stats.txt.
 
 import Foundation
+import CoreGraphics
 
 final class TapStats {
     struct Series {
@@ -36,6 +37,10 @@ final class TapStats {
     /// Time spent inside the callback for a scroll.
     var scrollWork = Series()
     var clickDelay = Series()
+    /// With --measure-latency: from ScrollZone's tap receiving a scroll to a second,
+    /// listen-only tap after it receiving the same event. That's ScrollZone's own work
+    /// plus handing the event back, plus one extra hop to the probe.
+    var scrollAdded = Series()
     /// When the process started (not when this object was first used).
     let started: Date = {
         var kp = kinfo_proc()
@@ -93,6 +98,7 @@ final class TapStats {
             r += self.scrollDelay.line("scroll: event → tap")
             r += self.scrollWork.line("scroll: time in tap")
             r += self.clickDelay.line("click: event → tap")
+            r += self.scrollAdded.line("scroll: ScrollZone tap → next tap (--measure-latency)")
             let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/ScrollZone-stats.txt")
             try? r.write(to: url, atomically: true, encoding: .utf8)
         }
@@ -114,3 +120,33 @@ final class TapStats {
 }
 
 let tapStats = TapStats()
+
+/// A listen-only tap placed after ScrollZone's, to measure the delay ScrollZone adds.
+final class LatencyProbe {
+    static let shared = LatencyProbe()
+    private var tap: CFMachPort?
+    /// Event timestamp → when ScrollZone's tap saw it. Main thread only.
+    private var seen: [UInt64: UInt64] = [:]
+    var active: Bool { tap != nil }
+
+    func noteHead(_ event: CGEvent, at t: UInt64) {
+        guard active, event.timestamp != 0 else { return }
+        if seen.count > 256 { seen.removeAll(keepingCapacity: true) }
+        seen[event.timestamp] = t
+    }
+
+    func start() {
+        let mask = CGEventMask(1 << CGEventType.scrollWheel.rawValue)
+        tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
+                                eventsOfInterest: mask, callback: { _, type, event, _ in
+            let now = TapStats.now()
+            if type == .scrollWheel, let t0 = LatencyProbe.shared.seen.removeValue(forKey: event.timestamp) {
+                tapStats.scrollAdded.add(now - t0)
+            }
+            return Unmanaged.passUnretained(event)
+        }, userInfo: nil)
+        guard let tap else { return }
+        CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+    }
+}
