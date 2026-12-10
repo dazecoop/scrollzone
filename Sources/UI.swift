@@ -5,7 +5,8 @@ import SwiftUI
 enum LiveStatus: Equatable {
     case noMouse, idle
     case touching(x: Int, y: Int, inZone: Bool)
-    case scrolling, ignored
+    case scrolling(x: Int, y: Int)
+    case ignored(x: Int, y: Int)
 }
 
 final class Model: ObservableObject {
@@ -74,7 +75,7 @@ struct StatusChip: View {
         .padding(.horizontal, 12)
         .frame(height: 28)
         .glassCapsule()
-        .animation(.easeOut(duration: 0.15), value: status)
+        .animation(.easeInOut(duration: 0.25), value: status)
     }
 
     private var text: String {
@@ -82,8 +83,8 @@ struct StatusChip: View {
         case .noMouse: "No Magic Mouse found"
         case .idle: "Touch your mouse"
         case let .touching(x, y, inZone): "\(x)% from left · \(y)% from back\(inZone && enabled ? " · in zone" : "")"
-        case .scrolling: "Scrolling"
-        case .ignored: "Scroll ignored"
+        case let .scrolling(x, y): "Scrolling · \(x)% from left · \(y)% from back"
+        case let .ignored(x, y): "Scroll ignored · \(x)% from left · \(y)% from back"
         }
     }
 

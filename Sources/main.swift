@@ -108,16 +108,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.set(\.battery, Battery.read())
     }
 
+    // Status chip pacing, so it can be read: hold each state a moment, and change the
+    // numbers at most a few times a second, in 5% steps.
+    private var lastPos: (x: Int, y: Int, inZone: Bool)?
+    private var lastPosTime: CFAbsoluteTime = 0
+    private var lastTouchTime: CFAbsoluteTime = 0
+
     private func refreshLive() {
         model.set(\.blocked, blocker.blockedGestures)
         let now = CFAbsoluteTimeGetCurrent()
         let fingers = touches.fingers
+
+        if let f = fingers.first {
+            lastTouchTime = now
+            if lastPos == nil || now - lastPosTime > 0.3 {
+                let q = { (v: Double) in Int((v * 20).rounded()) * 5 }
+                lastPos = (q(f.x), q(f.y), fingers.allSatisfy(Settings.zone.contains))
+                lastPosTime = now
+            }
+        }
+
         let status: LiveStatus
-        if now - blocker.lastScroll.time < 0.35 {
-            status = blocker.lastScroll.blocked ? .ignored : .scrolling
-        } else if let f = fingers.first {
-            status = .touching(x: Int(f.x * 100), y: Int(f.y * 100), inZone: fingers.allSatisfy(Settings.zone.contains))
+        if let p = lastPos, now - blocker.lastScroll.time < 1.0 {
+            status = blocker.lastScroll.blocked ? .ignored(x: p.x, y: p.y) : .scrolling(x: p.x, y: p.y)
+        } else if let p = lastPos, now - lastTouchTime < 1.5 {
+            status = .touching(x: p.x, y: p.y, inZone: p.inZone)
         } else {
+            lastPos = nil
             status = watcher.mouseCount == 0 ? .noMouse : .idle
         }
         model.set(\.status, status)

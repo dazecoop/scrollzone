@@ -20,8 +20,9 @@ final class SurfaceView: NSView {
 
     /// The mouse surface inside the view (front of the mouse at the top).
     private var surface: NSRect {
-        // Room above for the status line and "front", below for "back (palm)".
-        let avail = NSRect(x: bounds.minX + 20, y: bounds.minY + 32, width: bounds.width - 40, height: bounds.height - 92)
+        // Room above for the status chip and "front", below for "back (palm)".
+        let top: CGFloat = 92, bottom: CGFloat = 52
+        let avail = NSRect(x: bounds.minX + 36, y: bounds.minY + bottom, width: bounds.width - 72, height: bounds.height - top - bottom)
         var h = avail.height, w = h * aspect
         if w > avail.width { w = avail.width; h = w / aspect }
         return NSRect(x: avail.midX - w / 2, y: avail.midY - h / 2, width: w, height: h)
@@ -58,18 +59,7 @@ final class SurfaceView: NSView {
         let fingers = touches.fingers
         let shape = mouseShape
 
-        // Mouse body: soft shadow and a gentle top-to-bottom sheen.
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.18)
-        shadow.shadowBlurRadius = 18
-        shadow.shadowOffset = NSSize(width: 0, height: -6)
-        shadow.set()
-        NSColor.controlBackgroundColor.setFill()
-        shape.fill()
-        NSGraphicsContext.restoreGraphicsState()
-        NSGradient(starting: NSColor.white.withAlphaComponent(0.06), ending: NSColor.black.withAlphaComponent(0.04))?
-            .draw(in: shape, angle: -90)
+        drawMouseBody(shape)
 
         NSGraphicsContext.saveGraphicsState()
         shape.addClip()
@@ -93,9 +83,6 @@ final class SurfaceView: NSView {
         mid.stroke()
         NSGraphicsContext.restoreGraphicsState()
 
-        NSColor.separatorColor.setStroke()
-        shape.lineWidth = 1.5
-        shape.stroke()
         drawHandles()
 
         // Clicks: rings that grow and fade.
@@ -142,9 +129,67 @@ final class SurfaceView: NSView {
 
         // Labels.
         let r = surface
-        label("front", at: NSPoint(x: r.midX, y: r.maxY + 22), color: .secondaryLabelColor)
-        label("back (palm)", at: NSPoint(x: r.midX, y: r.minY - 20), color: .secondaryLabelColor)
+        label("front", at: NSPoint(x: r.midX, y: r.maxY + 20), color: .secondaryLabelColor)
+        label("back (palm)", at: NSPoint(x: r.midX, y: r.minY - 22), color: .secondaryLabelColor)
 
+    }
+
+    /// A Magic Mouse seen from above: a thin base rim, a curved glossy shell, soft
+    /// falloff toward the edges and a specular highlight. White in light mode, black in dark.
+    private func drawMouseBody(_ shape: NSBezierPath) {
+        let r = surface
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+
+        // Drop shadow, cast by the base.
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.55 : 0.22)
+        shadow.shadowBlurRadius = 22
+        shadow.shadowOffset = NSSize(width: 0, height: -10)
+        shadow.set()
+        NSColor(white: dark ? 0.3 : 0.78, alpha: 1).setFill()
+        shape.fill()  // solid fill casts the shadow; a gradient draw is clipped and wouldn't
+        NSGraphicsContext.restoreGraphicsState()
+        NSGradient(starting: NSColor(white: dark ? 0.42 : 0.86, alpha: 1), ending: NSColor(white: dark ? 0.24 : 0.70, alpha: 1))?
+            .draw(in: shape, angle: -90)
+
+        // The shell, inset so a sliver of base shows around it.
+        let inset: CGFloat = 3
+        let sr = r.insetBy(dx: inset, dy: inset)
+        let shell = NSBezierPath(roundedRect: sr, xRadius: sr.width * 0.48, yRadius: sr.height * 0.24)
+        let shellColors: [NSColor] = dark
+            ? [NSColor(white: 0.24, alpha: 1), NSColor(white: 0.15, alpha: 1), NSColor(white: 0.08, alpha: 1)]
+            : [NSColor(white: 1.0, alpha: 1), NSColor(white: 0.965, alpha: 1), NSColor(white: 0.88, alpha: 1)]
+        NSGradient(colors: shellColors, atLocations: [0, 0.55, 1], colorSpace: .deviceGray)?
+            .draw(in: shell, relativeCenterPosition: NSPoint(x: -0.1, y: 0.3))
+
+        NSGraphicsContext.saveGraphicsState()
+        shell.addClip()
+        // Curvature: darken smoothly toward the edges (many faint strokes add up to a soft falloff).
+        let steps = 16
+        for i in 1...steps {
+            let edge = shell.copy() as! NSBezierPath
+            edge.lineWidth = sr.width * 0.36 * CGFloat(i) / CGFloat(steps)
+            NSColor.black.withAlphaComponent(dark ? 0.018 : 0.006).setStroke()
+            edge.stroke()
+        }
+        // Specular highlight, upper left.
+        let hl = NSRect(x: sr.midX - sr.width * 0.42, y: sr.maxY - sr.height * 0.50, width: sr.width * 0.55, height: sr.height * 0.42)
+        NSGradient(starting: NSColor.white.withAlphaComponent(dark ? 0.16 : 0.75), ending: NSColor.white.withAlphaComponent(0))?
+            .draw(in: NSBezierPath(ovalIn: hl), relativeCenterPosition: NSPoint(x: -0.1, y: 0.2))
+        // A faint second sheen toward the back.
+        let hl2 = NSRect(x: sr.midX - sr.width * 0.25, y: sr.minY + sr.height * 0.08, width: sr.width * 0.5, height: sr.height * 0.2)
+        NSGradient(starting: NSColor.white.withAlphaComponent(dark ? 0.05 : 0.35), ending: NSColor.white.withAlphaComponent(0))?
+            .draw(in: NSBezierPath(ovalIn: hl2), relativeCenterPosition: .zero)
+        NSGraphicsContext.restoreGraphicsState()
+
+        // Crisp rim light on the shell, and a fine outline around the base.
+        shell.lineWidth = 1
+        NSColor.white.withAlphaComponent(dark ? 0.14 : 0.8).setStroke()
+        shell.stroke()
+        shape.lineWidth = 1
+        NSColor.black.withAlphaComponent(dark ? 0.5 : 0.14).setStroke()
+        shape.stroke()
     }
 
     private func label(_ s: String, at p: NSPoint, color: NSColor, bold: Bool = false) {
