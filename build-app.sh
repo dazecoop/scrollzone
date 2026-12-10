@@ -39,7 +39,17 @@ cat > $app/Contents/Info.plist <<PLIST
 </plist>
 PLIST
 
-codesign --force --sign - $app
+# Stable identity if ./make-signing-identity.sh has been run (keeps Accessibility
+# permission across rebuilds); ad-hoc otherwise.
+kc=$PWD/.signing/signing.keychain-db
+if [[ -f $kc ]]; then
+  security unlock-keychain -p scrollzone-local $kc
+  id=$(security find-identity -p codesigning $kc | awk '/ScrollZone Local Signing/ {print $2; exit}')
+  codesign --force --keychain $kc --sign $id $app
+else
+  echo "warning: ad-hoc signing; run ./make-signing-identity.sh to keep Accessibility across rebuilds"
+  codesign --force --sign - $app
+fi
 echo "Built $app"
 
 if (( install )); then

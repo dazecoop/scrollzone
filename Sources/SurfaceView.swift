@@ -58,9 +58,18 @@ final class SurfaceView: NSView {
         let fingers = touches.fingers
         let shape = mouseShape
 
-        // Mouse body.
+        // Mouse body: soft shadow and a gentle top-to-bottom sheen.
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.18)
+        shadow.shadowBlurRadius = 18
+        shadow.shadowOffset = NSSize(width: 0, height: -6)
+        shadow.set()
         NSColor.controlBackgroundColor.setFill()
         shape.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        NSGradient(starting: NSColor.white.withAlphaComponent(0.06), ending: NSColor.black.withAlphaComponent(0.04))?
+            .draw(in: shape, angle: -90)
 
         NSGraphicsContext.saveGraphicsState()
         shape.addClip()
@@ -136,14 +145,6 @@ final class SurfaceView: NSView {
         label("front", at: NSPoint(x: r.midX, y: r.maxY + 22), color: .secondaryLabelColor)
         label("back (palm)", at: NSPoint(x: r.midX, y: r.minY - 20), color: .secondaryLabelColor)
 
-        if let s = blocker?.lastScroll, now - s.time < 0.35 {
-            let text = s.blocked ? "scroll ignored" : "scrolling"
-            label(text, at: NSPoint(x: bounds.midX, y: bounds.maxY - 14),
-                  color: s.blocked ? .systemRed : .systemGreen, bold: true)
-        } else if let f = fingers.first {
-            let text = String(format: "%.0f%% from left, %.0f%% from back", f.x * 100, f.y * 100)
-            label(text, at: NSPoint(x: bounds.midX, y: bounds.maxY - 14), color: .secondaryLabelColor)
-        }
     }
 
     private func label(_ s: String, at p: NSPoint, color: NSColor, bold: Bool = false) {

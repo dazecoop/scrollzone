@@ -4,19 +4,16 @@
 import AppKit
 import ApplicationServices
 import ServiceManagement
+import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let watcher = MouseWatcher()
     private let blocker = ScrollBlocker()
+    private let model = Model()
+    private let surfaceView = SurfaceView()
     private var window: NSWindow!
-    private var surfaceView: SurfaceView!
     private var frameTimer: Timer?
-
-    private var enabledBox: NSButton!
-    private var loginBox: NSButton!
-    private var statsLabel: NSTextField!
-    private var axBanner: NSView!
-    private var mouseLabel: NSTextField!
+    private var frameCount = 0
 
     func applicationDidFinishLaunching(_ note: Notification) {
         let launchedAtLogin = Self.launchedAsLoginItem()
@@ -30,23 +27,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if self?.watcher.mouseCount == 0 { self?.watcher.restart() }
         }
 
+        wireModel()
         buildMenu()
         buildWindow()
 
-        // Dev aid: `ScrollZone --snapshot out.png` renders the window with fake fingers and quits.
-        let args = CommandLine.arguments
-        if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
-            touches.update([Finger(id: 1, x: 0.3, y: 0.7), Finger(id: 2, x: 0.72, y: 0.6)])
-            surfaceView.tick()
-            refreshControls()
-            let view = window.contentView!
-            view.layoutSubtreeIfNeeded()
-            if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-                view.cacheDisplay(in: view.bounds, to: rep)
-                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[i + 1]))
-            }
-            exit(0)
-        }
+        if CommandLine.arguments.contains("--snapshot") { return snapshot() }
 
         if !blocker.start() {
             let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
@@ -54,9 +39,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] t in
                 guard let self else { return t.invalidate() }
                 if self.blocker.start() { t.invalidate() }
-                self.refreshControls()
+                self.refreshSlow()
             }
         }
+        refreshSlow()
+        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.refreshSlow() }
 
         if !launchedAtLogin || !blocker.isRunning { showWindow() }
     }
@@ -77,10 +64,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return ProcessInfo.processInfo.systemUptime < 180
     }
 
+    // MARK: Model
+
+    private func wireModel() {
+        surfaceView.blocker = blocker
+        surfaceView.onZoneChange = { [weak self] z in Settings.zone = z; self?.model.zone = z }
+        model.onEnabledChange = { [weak self] in self?.surfaceView.needsDisplay = true }
+        model.setZone = { [weak self] z in
+            guard let self else { return }
+            Settings.zone = z
+            model.zone = z
+            surfaceView.zone = z
+            window.invalidateCursorRects(for: surfaceView)
+        }
+        model.toggleLogin = { [weak self] in
+            do {
+                if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
+                else { try SMAppService.mainApp.register() }
+            } catch {
+                NSLog("ScrollZone: start at login failed: \(error)")
+                NSSound.beep()
+            }
+            self?.refreshSlow()
+        }
+        model.openAccessibility = {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+        }
+        model.quit = { NSApp.terminate(nil) }
+    }
+
+    /// Battery, login item and permission: cheap, but no need to check every frame.
+    private func refreshSlow() {
+        model.set(\.trusted, blocker.isRunning)
+        model.set(\.startAtLogin, SMAppService.mainApp.status == .enabled)
+        model.set(\.battery, Battery.read())
+    }
+
+    private func refreshLive() {
+        model.set(\.blocked, blocker.blockedGestures)
+        let now = CFAbsoluteTimeGetCurrent()
+        let fingers = touches.fingers
+        let status: LiveStatus
+        if now - blocker.lastScroll.time < 0.35 {
+            status = blocker.lastScroll.blocked ? .ignored : .scrolling
+        } else if let f = fingers.first {
+            status = .touching(x: Int(f.x * 100), y: Int(f.y * 100), inZone: fingers.allSatisfy(Settings.zone.contains))
+        } else {
+            status = watcher.mouseCount == 0 ? .noMouse : .idle
+        }
+        model.set(\.status, status)
+    }
+
     // MARK: Window
 
     private func showWindow() {
-        refreshControls()
+        refreshSlow()
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         if frameTimer == nil {
@@ -95,108 +133,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         frameTimer = nil
     }
 
-    private var frameCount = 0
     private func frame() {
         surfaceView.tick()
         frameCount += 1
-        if frameCount % 15 == 0 { refreshStatus() }
+        if frameCount % 3 == 0 { refreshLive() }
+        if frameCount % 600 == 0 { refreshSlow() }
     }
 
     private func buildWindow() {
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 560),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 840, height: 700),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "ScrollZone"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.minSize = NSSize(width: 700, height: 520)
+        window.contentView = NSHostingView(rootView: ContentView(model: model, surface: surfaceView))
+        window.contentMinSize = NSSize(width: 760, height: 580)
+        window.setContentSize(NSSize(width: 840, height: 700))
         window.center()
-        window.setFrameAutosaveName("ScrollZoneMain2")
+        window.setFrameAutosaveName("ScrollZoneWindow")
+    }
 
-        surfaceView = SurfaceView()
-        surfaceView.blocker = blocker
-        surfaceView.onZoneChange = { Settings.zone = $0 }
-
-        enabledBox = NSButton(checkboxWithTitle: "Ignore scrolls that start in the red zone", target: self, action: #selector(toggleEnabled))
-        loginBox = NSButton(checkboxWithTitle: "Start ScrollZone at login", target: self, action: #selector(toggleLogin))
-
-        let hint = small("Touch the mouse to see your fingers. Drag the zone's edges to resize it, drag inside it to move it, or drag elsewhere on the mouse to draw a new one.")
-        mouseLabel = small("")
-        statsLabel = small("")
-
-        let presets = NSStackView(views: [
-            small("Presets:"),
-            button("Left half", #selector(presetLeftHalf)),
-            button("Left third", #selector(presetLeftThird)),
-            button("Right half", #selector(presetRightHalf)),
-        ])
-        presets.spacing = 6
-
-        // Accessibility banner (shown until access is granted).
-        let axText = small("ScrollZone needs Accessibility access to ignore scrolls. Turn it on in System Settings. If ScrollZone is already listed and on, remove it with “–” and add it again (needed after each rebuild).")
-        axText.textColor = .systemOrange
-        let axButton = button("Open Accessibility Settings", #selector(openAccessibility))
-        let ax = NSStackView(views: [axText, axButton])
-        ax.orientation = .vertical
-        ax.alignment = .leading
-        axBanner = ax
-
-        let footerText = small("ScrollZone keeps running in the background after you close this window. Open the app again to see this window.")
-        let quit = button("Quit ScrollZone", #selector(quitApp))
-
-        let title = NSTextField(labelWithString: "ScrollZone")
-        title.font = .boldSystemFont(ofSize: 17)
-        let column = NSStackView(views: [title, mouseLabel, enabledBox, statsLabel, hint, presets, ax, loginBox])
-        column.orientation = .vertical
-        column.alignment = .leading
-        column.spacing = 10
-        column.setCustomSpacing(14, after: title)
-        column.setCustomSpacing(18, after: statsLabel)
-        column.setCustomSpacing(18, after: presets)
-        column.setCustomSpacing(18, after: ax)
-        let footer = NSStackView(views: [footerText, quit])
-        footer.orientation = .vertical
-        footer.alignment = .leading
-        footer.spacing = 8
-
-        // Settings at the top, footer and Quit pinned to the bottom.
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.init(1), for: .vertical)
-        let spacerColumn = NSStackView(views: [column, spacer, footer])
-        spacerColumn.orientation = .vertical
-        spacerColumn.alignment = .leading
-        spacerColumn.distribution = .fill
-        footer.widthAnchor.constraint(equalTo: spacerColumn.widthAnchor).isActive = true
-
-        let row = NSStackView(views: [surfaceView, spacerColumn])
-        row.orientation = .horizontal
-        row.alignment = .top
-        row.spacing = 12
-        row.edgeInsets = NSEdgeInsets(top: 16, left: 12, bottom: 20, right: 24)
-        row.translatesAutoresizingMaskIntoConstraints = false
-
-        let content = NSView()
-        content.addSubview(row)
-        window.contentView = content
-        NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            row.topAnchor.constraint(equalTo: content.topAnchor),
-            row.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            surfaceView.topAnchor.constraint(equalTo: row.topAnchor),
-            surfaceView.bottomAnchor.constraint(equalTo: row.bottomAnchor),
-            surfaceView.widthAnchor.constraint(greaterThanOrEqualToConstant: 300),
-            spacerColumn.topAnchor.constraint(equalTo: row.topAnchor, constant: 16),
-            spacerColumn.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -20),
-            spacerColumn.widthAnchor.constraint(equalToConstant: 360),
-        ])
-        for v in [hint, axText, mouseLabel!, statsLabel!] {
-            v.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+    /// Dev aid: `ScrollZone --snapshot out.png` renders the window with fake fingers and quits.
+    private func snapshot() {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count else { exit(1) }
+        touches.update([Finger(id: 1, x: 0.3, y: 0.7), Finger(id: 2, x: 0.72, y: 0.6)])
+        surfaceView.tick()
+        refreshSlow()
+        refreshLive()
+        window.setContentSize(NSSize(width: 840, height: 700))
+        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))  // render offscreen
+        window.orderFrontRegardless()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
+            touches.update([Finger(id: 1, x: 0.3, y: 0.7), Finger(id: 2, x: 0.72, y: 0.6)])
+            let view = window.contentView!
+            view.layoutSubtreeIfNeeded()
+            if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[i + 1]))
+            }
+            exit(0)
         }
-        footerText.widthAnchor.constraint(equalTo: footer.widthAnchor).isActive = true
-        column.widthAnchor.constraint(equalTo: spacerColumn.widthAnchor).isActive = true
-        surfaceView.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        refreshControls()
     }
 
     /// A minimal main menu so ⌘W closes the window (it isn't shown: the app has no menu bar).
@@ -209,66 +189,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         appItem.submenu = appMenu
         NSApp.mainMenu = main
     }
-
-    private func small(_ s: String) -> NSTextField {
-        let f = NSTextField(wrappingLabelWithString: s)
-        f.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        f.textColor = .secondaryLabelColor
-        return f
-    }
-
-    private func button(_ title: String, _ action: Selector) -> NSButton {
-        let b = NSButton(title: title, target: self, action: action)
-        b.controlSize = .small
-        b.bezelStyle = .push
-        return b
-    }
-
-    private func refreshControls() {
-        enabledBox.state = Settings.enabled ? .on : .off
-        loginBox.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        axBanner.isHidden = blocker.isRunning
-        surfaceView.zone = Settings.zone
-        refreshStatus()
-    }
-
-    private func refreshStatus() {
-        let n = blocker.blockedGestures
-        statsLabel.stringValue = blocker.isRunning
-            ? "Ignored \(n) scroll\(n == 1 ? "" : "s") since ScrollZone started."
-            : "Not blocking yet: waiting for Accessibility access."
-        mouseLabel.stringValue = watcher.mouseCount == 0 ? "No Magic Mouse found. Is it connected?" : ""
-        mouseLabel.isHidden = watcher.mouseCount > 0
-    }
-
-    // MARK: Actions
-
-    @objc private func toggleEnabled() {
-        Settings.enabled = enabledBox.state == .on
-        surfaceView.needsDisplay = true
-    }
-
-    @objc private func toggleLogin() {
-        do {
-            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
-            else { try SMAppService.mainApp.register() }
-        } catch {
-            NSLog("ScrollZone: start at login failed: \(error)")
-            NSSound.beep()
-        }
-        refreshControls()
-    }
-
-    private func setZone(_ z: Zone) { Settings.zone = z; surfaceView.zone = z; window.invalidateCursorRects(for: surfaceView) }
-    @objc private func presetLeftHalf() { setZone(.leftHalf) }
-    @objc private func presetLeftThird() { setZone(.leftThird) }
-    @objc private func presetRightHalf() { setZone(.rightHalf) }
-
-    @objc private func openAccessibility() {
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-    }
-
-    @objc private func quitApp() { NSApp.terminate(nil) }
 }
 
 let app = NSApplication.shared
